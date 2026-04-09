@@ -1,0 +1,16 @@
+MODEL: BEVFormer
+THIRD_PARTY_ROOT: ./third_party/BEVFormer
+CONFIG_PATH: projects/configs/bevformerv2/bevformerv2-r50-t8-24ep.py
+CKPT_PATH: ckpt/epoch_24.pth
+PRECOMPUTED_DET_PKL: ""
+EXTRINSIC_MODE: ego_to_cam
+NUSCENES_ROOT: /share/Data/nuscenes
+ANN_FILE_OVERRIDE: ""
+USE_FP16: false
+SEQUENCE:
+  STRICT_SCENE_ORDER: true
+  RESET_PREV_BEV_ON_NEW_SCENE: true
+POST:
+  SCORE_THRESH: 0.05
+  MAX_BOXES: 300
+  CONVERT_TO_GLOBAL: true
