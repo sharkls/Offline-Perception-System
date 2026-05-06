@@ -1,0 +1,11 @@
+numpy>=1.26,<2.0
+numba>=0.60,<0.62
+tensorboardX
+easydict
+pyyaml
+tqdm
+opencv-python
+tabulate
+kornia>=0.7
+scipy
+addict

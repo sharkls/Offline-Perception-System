@@ -30,7 +30,15 @@ def test_fuse_combiner_basic():
     grm = {"s": {1: {"boxes_3d": np.array([[0, 0, 0, 3, 3, 1, 0.1, 0, 0]], dtype=np.float32)}}}
     prm = {"s": {1: {"boxes_3d": np.array([[1, 1, 0, 2, 2, 1, 0.2, 0.5, 0.6]], dtype=np.float32)}}}
     crm = {"s": {1: {"new_scores": np.array([0.9], dtype=np.float32)}}}
-    out = fuse_track_refine(track, grm, prm, crm, use_confidence=True)
+    out = fuse_track_refine(
+        track,
+        grm,
+        prm,
+        crm,
+        use_geometry=True,
+        use_position=True,
+        use_confidence=True,
+    )
     assert len(out) == 1
     assert out[0]["scores"][0] > 0.8
     assert out[0]["boxes_3d"][0, 0] == 1.0

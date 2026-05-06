@@ -1,0 +1,21 @@
+MODEL: BEVFormer
+THIRD_PARTY_ROOT: ./third_party/BEVFormer
+CONFIG_PATH: projects/configs/bevformerv2/bevformerv2-r50-t8-24ep.py
+CKPT_PATH: ckpt/epoch_24.pth
+PRECOMPUTED_DET_PKL: ''
+EXTRINSIC_MODE: ego_to_cam
+NUSCENES_ROOT: /share/Data/nuscenes-mini
+ANN_FILE_OVERRIDE: /share/Code/DetZero/vision_offboard/data/raw/nuscenes-mini/nuscenes_infos_temporal_val.pkl
+USE_FP16: false
+SEQUENCE:
+  STRICT_SCENE_ORDER: true
+  RESET_PREV_BEV_ON_NEW_SCENE: true
+POST:
+  SCORE_THRESH: 0.05
+  MAX_BOXES: 300
+  CONVERT_TO_GLOBAL: true
+  BOX_FRAME: lidar
+  BEV_NMS:
+    ENABLED: true
+    IOU_THRESH: 0.1
+    CLASS_AWARE: true

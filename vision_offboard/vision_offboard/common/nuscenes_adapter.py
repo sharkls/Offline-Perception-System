@@ -23,9 +23,20 @@ def load_det_class_names(root: str, det_cfg_path: str) -> List[str]:
         raise ValueError(f"CONFIG_PATH missing in det cfg: {cfg_path}")
     config_path = config_rel if os.path.isabs(config_rel) else os.path.join(third_party_root, config_rel)
 
-    from mmcv import Config
+    config_loader = None
+    try:
+        from mmcv import Config as MMCVConfig
 
-    mmcfg = Config.fromfile(config_path)
+        config_loader = MMCVConfig
+    except Exception:
+        config_loader = None
+
+    if config_loader is None:
+        from mmengine.config import Config as MMEngineConfig
+
+        config_loader = MMEngineConfig
+
+    mmcfg = config_loader.fromfile(config_path)
     class_names = list(getattr(mmcfg, "class_names", []))
     if not class_names:
         raise ValueError(f"class_names missing in {config_path}")

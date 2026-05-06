@@ -18,6 +18,7 @@ if ROOT not in sys.path:
 
 from vision_offboard.common.box_ops import bev_iou_approx_xywh
 from vision_offboard.common.io import load_pkl, save_pkl
+from vision_offboard.common.runtime import resolve_work_root, write_artifact_meta
 
 
 @dataclass
@@ -35,16 +36,20 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cfg", default="configs/track/offline_tracker.yaml")
     parser.add_argument("--split", default="val", choices=["train", "val", "test"])
+    parser.add_argument("--out-root", default="", help="Optional run root. Defaults to repo root.")
     return parser.parse_args()
 
 
 def filter_detections(boxes: np.ndarray, scores: np.ndarray, labels: np.ndarray, cfg: Dict) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     score_thresh = float(cfg.get("INPUT", {}).get("SCORE_THRESH", 0.0))
     max_boxes = int(cfg.get("INPUT", {}).get("MAX_BOXES", 0))
+    order_all = np.argsort(-scores) if scores.size > 0 else np.empty((0,), dtype=np.int64)
     keep = np.where(scores >= score_thresh)[0]
     if keep.size > 0:
-        order = np.argsort(-scores[keep])
-        keep = keep[order]
+        keep = keep[np.argsort(-scores[keep])]
+    elif order_all.size > 0:
+        # Fallback: avoid empty-frame collapse when thresholds are stricter than model score range.
+        keep = order_all
     if max_boxes > 0:
         keep = keep[:max_boxes]
     return boxes[keep], scores[keep], labels[keep]
@@ -195,10 +200,12 @@ def run_scene_tracking(frames: List[Dict], cfg: Dict, start_tid: int) -> Tuple[D
 
 def main() -> None:
     args = parse_args()
-    with open(os.path.join(ROOT, args.cfg), "r", encoding="utf-8") as f:
+    work_root = resolve_work_root(ROOT, args.out_root)
+    cfg_path = os.path.join(ROOT, args.cfg) if not os.path.isabs(args.cfg) else args.cfg
+    with open(cfg_path, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
-    det_path = os.path.join(ROOT, "data", "det", f"det_{args.split}.pkl")
+    det_path = os.path.join(work_root, "data", "det", f"det_{args.split}.pkl")
     det_frames = load_pkl(det_path)
     scene_map = to_frame_map(det_frames)
 
@@ -231,16 +238,35 @@ def main() -> None:
 
     final_frames = sorted(final_frames, key=lambda x: (x["scene_id"], x["frame_id"]))
 
-    track_path = os.path.join(ROOT, "data", "track", f"track_{args.split}.pkl")
-    drop_path = os.path.join(ROOT, "data", "track", f"drop_{args.split}.pkl")
-    final_path = os.path.join(ROOT, "data", "final", f"final_frame_{args.split}.pkl")
+    track_path = os.path.join(work_root, "data", "track", f"track_{args.split}.pkl")
+    drop_path = os.path.join(work_root, "data", "track", f"drop_{args.split}.pkl")
+    final_path = os.path.join(work_root, "data", "final", f"final_frame_{args.split}.pkl")
 
     save_pkl(track_all, track_path)
     save_pkl(drop_all, drop_path)
     save_pkl(final_frames, final_path)
+    total_tracks = int(sum(len(v) for v in track_all.values()))
+    total_boxes = int(sum(len(fr["boxes_3d"]) for fr in final_frames))
+    track_meta = write_artifact_meta(
+        artifact_path=track_path,
+        tool="run_track",
+        args_dict=vars(args),
+        inputs={"det_path": det_path},
+        summary={"num_scenes": int(len(track_all)), "num_tracks": total_tracks},
+        config_path=cfg_path,
+    )
+    final_meta = write_artifact_meta(
+        artifact_path=final_path,
+        tool="run_track",
+        args_dict=vars(args),
+        inputs={"det_path": det_path},
+        summary={"num_frames": int(len(final_frames)), "num_boxes": total_boxes},
+        config_path=cfg_path,
+    )
 
     print(f"[run_track] tracks saved to {track_path}")
     print(f"[run_track] final frames saved to {final_path}")
+    print(f"[run_track] metadata saved to {track_meta} and {final_meta}")
 
 
 if __name__ == "__main__":

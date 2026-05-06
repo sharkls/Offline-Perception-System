@@ -8,6 +8,7 @@ from collections import defaultdict
 from typing import Dict, Iterable, List, Tuple
 
 import numpy as np
+import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT not in sys.path:
@@ -16,6 +17,7 @@ if ROOT not in sys.path:
 from vision_offboard.common.box_ops import bev_iou_approx_xywh
 from vision_offboard.common.io import load_pkl, save_pkl
 from vision_offboard.common.nuscenes_adapter import load_gt_frames
+from vision_offboard.common.runtime import resolve_work_root, write_artifact_meta
 
 
 def parse_args() -> argparse.Namespace:
@@ -27,7 +29,32 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--feat-dim", type=int, default=64)
     parser.add_argument("--iou-match-thresh", type=float, default=0.5)
     parser.add_argument("--center-dist-thresh", type=float, default=10.0)
+    parser.add_argument("--out-root", default="", help="Optional run root. Defaults to repo root.")
     return parser.parse_args()
+
+
+def resolve_default_gt_path(split: str, det_cfg_path: str, work_root: str) -> str:
+    if split not in {"train", "val"}:
+        return ""
+    cfg_path = det_cfg_path if os.path.isabs(det_cfg_path) else os.path.join(ROOT, det_cfg_path)
+    candidates = []
+    if os.path.exists(cfg_path):
+        with open(cfg_path, "r", encoding="utf-8") as f:
+            det_cfg = yaml.safe_load(f) or {}
+        ds_root = str(det_cfg.get("NUSCENES_ROOT", "")).strip()
+        if ds_root:
+            candidates.append(ds_root if os.path.isabs(ds_root) else os.path.join(ROOT, ds_root))
+    candidates.extend(
+        [
+            "/share/Data/nuscenes",
+            os.path.join(work_root, "data", "raw", "nuscenes"),
+        ]
+    )
+    for ds_root in candidates:
+        p = os.path.join(ds_root, f"nuscenes_infos_temporal_{split}.pkl")
+        if os.path.exists(p):
+            return p
+    return ""
 
 
 def deterministic_feat(scene_id: str, obj_id: int, frame_id: int, box: np.ndarray, score: float, dim: int) -> np.ndarray:
@@ -115,14 +142,22 @@ def match_gt_box(
 
 def main() -> None:
     args = parse_args()
-    track_path = args.track or os.path.join(ROOT, "data", "track", f"track_{args.split}.pkl")
-    object_data_path = os.path.join(ROOT, "data", "refine", f"object_data_{args.split}.pkl")
-    feat_root = os.path.join(ROOT, "data", "refine", "features", args.split)
+    work_root = resolve_work_root(ROOT, args.out_root)
+    if args.track and not os.path.isabs(args.track):
+        args.track = os.path.join(work_root, args.track)
+    track_path = args.track or os.path.join(work_root, "data", "track", f"track_{args.split}.pkl")
+    object_data_path = os.path.join(work_root, "data", "refine", f"object_data_{args.split}.pkl")
+    feat_root = os.path.join(work_root, "data", "refine", "features", args.split)
 
     track_data = load_pkl(track_path)
     gt_frame_map: Dict[str, Dict[int, List[Dict]]] = {}
-    if args.gt:
-        gt_raw = load_pkl(args.gt)
+    gt_path = args.gt
+    if not gt_path:
+        gt_path = resolve_default_gt_path(args.split, args.det_cfg, work_root=work_root)
+    if gt_path:
+        if not os.path.isabs(gt_path):
+            gt_path = os.path.join(ROOT, gt_path)
+        gt_raw = load_pkl(gt_path)
         if isinstance(gt_raw, dict) and "infos" in gt_raw:
             gt_frames = load_gt_frames(gt_raw, root=ROOT, det_cfg_path=args.det_cfg)
             gt_frame_map = frames_to_scene_frame_map(gt_frames)
@@ -136,7 +171,10 @@ def main() -> None:
             # Accept track-like GT dict format.
             gt_frame_map = track_to_scene_frame_map(gt_raw)
         else:
-            raise TypeError(f"Unsupported GT format at {args.gt}: {type(gt_raw)}")
+            raise TypeError(f"Unsupported GT format at {gt_path}: {type(gt_raw)}")
+        print(f"[prepare_object_data] using GT source: {gt_path}")
+    else:
+        print("[prepare_object_data] warning: no GT source found, matched flags will be all False.")
 
     os.makedirs(feat_root, exist_ok=True)
     object_data = {}
@@ -198,10 +236,23 @@ def main() -> None:
             matched_frames += int(np.sum(matched))
 
     save_pkl(object_data, object_data_path)
+    meta_path = write_artifact_meta(
+        artifact_path=object_data_path,
+        tool="prepare_object_data",
+        args_dict=vars(args),
+        inputs={"track_path": track_path, "gt_path": gt_path or ""},
+        summary={
+            "objects": int(total_obj),
+            "frames": int(total_frames),
+            "matched_frames": int(matched_frames),
+            "feat_dim": int(args.feat_dim),
+        },
+    )
     print(f"[prepare_object_data] saved object data to {object_data_path}")
     print(
         f"[prepare_object_data] objects={total_obj}, frames={total_frames}, matched_frames={matched_frames}, feat_dim={args.feat_dim}"
     )
+    print(f"[prepare_object_data] metadata saved to {meta_path}")
 
 
 if __name__ == "__main__":

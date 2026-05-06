@@ -15,6 +15,7 @@ if PKG_ROOT not in sys.path:
     sys.path.insert(0, PKG_ROOT)
 
 from vision_offboard.common.io import load_pkl, save_pkl
+from vision_offboard.common.runtime import resolve_work_root, write_artifact_meta
 
 
 def parse_args() -> argparse.Namespace:
@@ -23,6 +24,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--split", default="val", choices=["train", "val", "test"])
     parser.add_argument("--mock", action="store_true", help="Generate synthetic infos for smoke test")
     parser.add_argument("--input-infos", default="", help="Optional existing infos pkl path for non-mock mode")
+    parser.add_argument("--out-root", default="", help="Optional run root. Defaults to repo root.")
     return parser.parse_args()
 
 
@@ -164,21 +166,22 @@ def load_and_normalize_infos(path: str, cameras: List[str]) -> List[Dict]:
 
 def main() -> None:
     args = parse_args()
-    cfg_path = os.path.join(ROOT, args.cfg)
+    cfg_path = os.path.join(ROOT, args.cfg) if not os.path.isabs(args.cfg) else args.cfg
     with open(cfg_path, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
+    work_root = resolve_work_root(ROOT, args.out_root)
     cameras = cfg.get("CAMERAS", [])
-    out_path = os.path.join(ROOT, "data", "infos", f"{args.split}_infos.pkl")
+    out_path = os.path.join(work_root, "data", "infos", f"{args.split}_infos.pkl")
 
     if args.mock:
         infos = gen_mock_infos(args.split, cameras)
     else:
         in_path = args.input_infos
         if in_path and not os.path.isabs(in_path):
-            in_path = os.path.join(ROOT, in_path)
+            in_path = os.path.join(work_root, in_path)
         if not in_path:
-            in_path = os.path.join(ROOT, "data", "raw", f"{args.split}_infos.pkl")
+            in_path = os.path.join(work_root, "data", "raw", f"{args.split}_infos.pkl")
         if not os.path.exists(in_path):
             raise FileNotFoundError(
                 "Non-mock preprocess requires existing infos pkl. "
@@ -187,7 +190,16 @@ def main() -> None:
         infos = load_and_normalize_infos(in_path, cameras=cameras)
 
     save_pkl(infos, out_path)
+    meta_path = write_artifact_meta(
+        artifact_path=out_path,
+        tool="preprocess",
+        args_dict=vars(args),
+        inputs={"input_infos": "" if args.mock else (in_path or "")},
+        summary={"num_infos": int(len(infos)), "mock": bool(args.mock)},
+        config_path=cfg_path,
+    )
     print(f"[preprocess] saved {len(infos)} infos to {out_path}")
+    print(f"[preprocess] metadata saved to {meta_path}")
 
 
 if __name__ == "__main__":

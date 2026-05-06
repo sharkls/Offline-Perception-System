@@ -5,6 +5,7 @@
 # ---------------------------------------------
 
 import torch
+import inspect
 from mmcv.runner import force_fp32, auto_fp16
 from mmdet.models import DETECTORS
 from mmdet3d.core import bbox3d2result
@@ -43,12 +44,44 @@ class BEVFormer(MVXTwoStageDetector):
                  video_test_mode=False
                  ):
 
-        super(BEVFormer,
-              self).__init__(pts_voxel_layer, pts_voxel_encoder,
-                             pts_middle_encoder, pts_fusion_layer,
-                             img_backbone, pts_backbone, img_neck, pts_neck,
-                             pts_bbox_head, img_roi_head, img_rpn_head,
-                             train_cfg, test_cfg, pretrained)
+        parent_init = super(BEVFormer, self).__init__
+        parent_params = inspect.signature(MVXTwoStageDetector.__init__).parameters
+        if "pts_voxel_layer" in parent_params:
+            # Legacy mmdet3d 0.x signature.
+            parent_init(
+                pts_voxel_layer=pts_voxel_layer,
+                pts_voxel_encoder=pts_voxel_encoder,
+                pts_middle_encoder=pts_middle_encoder,
+                pts_fusion_layer=pts_fusion_layer,
+                img_backbone=img_backbone,
+                pts_backbone=pts_backbone,
+                img_neck=img_neck,
+                pts_neck=pts_neck,
+                pts_bbox_head=pts_bbox_head,
+                img_roi_head=img_roi_head,
+                img_rpn_head=img_rpn_head,
+                train_cfg=train_cfg,
+                test_cfg=test_cfg,
+                pretrained=pretrained,
+            )
+        else:
+            # mmdet3d 1.x signature removed pts_voxel_layer and renamed
+            # pretrained->init_cfg. Use kwargs to avoid positional mismatch.
+            parent_init(
+                pts_voxel_encoder=pts_voxel_encoder,
+                pts_middle_encoder=pts_middle_encoder,
+                pts_fusion_layer=pts_fusion_layer,
+                img_backbone=img_backbone,
+                pts_backbone=pts_backbone,
+                img_neck=img_neck,
+                pts_neck=pts_neck,
+                pts_bbox_head=pts_bbox_head,
+                img_roi_head=img_roi_head,
+                img_rpn_head=img_rpn_head,
+                train_cfg=train_cfg,
+                test_cfg=test_cfg,
+                init_cfg=pretrained,
+            )
         self.grid_mask = GridMask(
             True, True, rotate=1, offset=False, ratio=0.5, mode=1, prob=0.7)
         self.use_grid_mask = use_grid_mask

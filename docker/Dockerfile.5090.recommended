@@ -1,0 +1,117 @@
+ARG BASE_IMAGE=nvidia/cuda:12.8.0-cudnn-devel-ubuntu22.04
+FROM ${BASE_IMAGE}
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    TZ=Asia/Shanghai \
+    CONDA_DIR=/opt/conda \
+    CONDA_ENV=detzero \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DEFAULT_TIMEOUT=180 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    FORCE_CUDA=1 \
+    MMCV_WITH_OPS=1 \
+    TORCH_CUDA_ARCH_LIST="8.6;8.9;9.0;12.0+PTX" \
+    PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+
+ARG PYTHON_VERSION=3.10
+ARG TORCH_VERSION=2.7.0
+ARG TORCHVISION_VERSION=0.22.0
+ARG TORCHAUDIO_VERSION=2.7.0
+ARG MMCV_INDEX_URL=https://download.openmmlab.com/mmcv/dist/cu128/torch2.7/index.html
+ARG MMENGINE_VERSION=0.10.7
+ARG MMCV_VERSION=2.2.0
+ARG MMDET_VERSION=3.3.0
+ARG MMSEG_VERSION=1.2.2
+ARG MMDET3D_VERSION=1.4.0
+ARG INSTALL_DETECTRON2=0
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash \
+    build-essential \
+    ca-certificates \
+    curl \
+    ffmpeg \
+    gcc-11 \
+    g++-11 \
+    git \
+    libglib2.0-0 \
+    libgl1 \
+    libjpeg-dev \
+    libpng-dev \
+    libsm6 \
+    libxext6 \
+    libxrender1 \
+    ninja-build \
+    pkg-config \
+    wget && \
+    ln -snf /usr/share/zoneinfo/${TZ} /etc/localtime && \
+    echo ${TZ} > /etc/timezone && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
+
+RUN wget -qO /tmp/miniconda.sh https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh && \
+    bash /tmp/miniconda.sh -b -p ${CONDA_DIR} && \
+    rm -f /tmp/miniconda.sh
+
+ENV PATH=${CONDA_DIR}/bin:${PATH}
+SHELL ["/bin/bash", "-lc"]
+
+RUN conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main && \
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r && \
+    conda config --system --set auto_update_conda false && \
+    conda config --system --set remote_max_retries 10 && \
+    conda config --system --set remote_connect_timeout_secs 30 && \
+    conda config --system --set remote_read_timeout_secs 180 && \
+    conda create -y -n ${CONDA_ENV} python=${PYTHON_VERSION} && \
+    conda clean -afy
+
+ENV PATH=${CONDA_DIR}/envs/${CONDA_ENV}/bin:${PATH}
+ENV CONDA_PREFIX=${CONDA_DIR}/envs/${CONDA_ENV}
+ENV CUDA_HOME=/usr/local/cuda
+ENV LD_LIBRARY_PATH=/usr/local/cuda/lib64:/usr/lib/x86_64-linux-gnu:${CONDA_DIR}/envs/${CONDA_ENV}/lib
+ENV CC=gcc-11
+ENV CXX=g++-11
+ENV CUDAHOSTCXX=g++-11
+
+WORKDIR /workspace/DetZero
+COPY . /workspace/DetZero
+
+RUN python -m pip install --upgrade pip "setuptools<81" wheel && \
+    python -m pip install \
+      torch==${TORCH_VERSION} \
+      torchvision==${TORCHVISION_VERSION} \
+      torchaudio==${TORCHAUDIO_VERSION} \
+      --index-url https://download.pytorch.org/whl/cu128 && \
+    python -m pip install -U openmim && \
+    python -m pip install --no-build-isolation \
+      "mmcv==${MMCV_VERSION}" \
+      -f ${MMCV_INDEX_URL} && \
+    python -m pip install \
+      mmengine==${MMENGINE_VERSION} \
+      mmdet==${MMDET_VERSION} \
+      mmsegmentation==${MMSEG_VERSION} \
+      mmdet3d==${MMDET3D_VERSION}
+
+RUN python -m pip install -r docker/requirements.5090.txt && \
+    python -m pip install \
+      einops \
+      fvcore \
+      iopath \
+      timm \
+      seaborn \
+      pyquaternion \
+      nuscenes-devkit
+
+RUN if [ "${INSTALL_DETECTRON2}" = "1" ]; then \
+      python -m pip install "git+https://github.com/facebookresearch/detectron2.git"; \
+    else \
+      echo "Skip detectron2 install (set --build-arg INSTALL_DETECTRON2=1 to enable)."; \
+    fi
+
+ENV PYTHONPATH=/workspace/DetZero:/workspace/DetZero/vision_offboard/third_party/BEVFormer
+
+RUN echo "source ${CONDA_DIR}/etc/profile.d/conda.sh && conda activate ${CONDA_ENV}" >> /root/.bashrc && \
+    python -c "import torch; print({'torch': torch.__version__, 'cuda': torch.version.cuda, 'gpu': torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'N/A'})"
+
+CMD ["/bin/bash"]

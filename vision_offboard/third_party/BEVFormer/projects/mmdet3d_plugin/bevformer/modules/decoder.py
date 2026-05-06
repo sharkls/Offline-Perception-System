@@ -100,10 +100,20 @@ class DetectionTransformerDecoder(TransformerLayerSequence):
                 reference_points=reference_points_input,
                 key_padding_mask=key_padding_mask,
                 **kwargs)
-            output = output.permute(1, 0, 2)
+            # Normalize decoder layer output to [bs, num_query, C] for
+            # regression refinement across mixed batch_first settings.
+            if output.shape[0] == reference_points.shape[0] and output.shape[1] == reference_points.shape[1]:
+                output_bs_first = output
+            elif output.shape[0] == reference_points.shape[1] and output.shape[1] == reference_points.shape[0]:
+                output_bs_first = output.permute(1, 0, 2)
+            else:
+                raise RuntimeError(
+                    f"Unexpected decoder output shape {tuple(output.shape)} for "
+                    f"reference_points {tuple(reference_points.shape)}"
+                )
 
             if reg_branches is not None:
-                tmp = reg_branches[lid](output)
+                tmp = reg_branches[lid](output_bs_first)
 
                 assert reference_points.shape[-1] == 3
 
@@ -117,7 +127,7 @@ class DetectionTransformerDecoder(TransformerLayerSequence):
 
                 reference_points = new_reference_points.detach()
 
-            output = output.permute(1, 0, 2)
+            output = output_bs_first.permute(1, 0, 2)
             if self.return_intermediate:
                 intermediate.append(output)
                 intermediate_reference_points.append(reference_points)
@@ -283,6 +293,16 @@ class CustomMSDeformableAttention(BaseModule):
             identity = query
         if query_pos is not None:
             query = query + query_pos
+        expected_num_value = int((spatial_shapes[:, 0] * spatial_shapes[:, 1]).sum().item())
+        # Compatibility fallback: some legacy call paths still provide
+        # [num_query, bs, C] even when this module is configured with
+        # batch_first=True.
+        if self.batch_first and value is not None and value.dim() == 3:
+            if value.shape[0] == expected_num_value and value.shape[1] != expected_num_value:
+                query = query.permute(1, 0, 2).contiguous()
+                value = value.permute(1, 0, 2).contiguous()
+                if identity is not None:
+                    identity = identity.permute(1, 0, 2).contiguous()
         if not self.batch_first:
             # change to (bs, num_query ,embed_dims)
             query = query.permute(1, 0, 2)
@@ -290,6 +310,12 @@ class CustomMSDeformableAttention(BaseModule):
 
         bs, num_query, _ = query.shape
         bs, num_value, _ = value.shape
+        if num_value != expected_num_value:
+            # Compatibility fallback for mixed 0.x/1.x call paths where
+            # `value` may be laid out as [num_value, bs, C].
+            if value.shape[0] == expected_num_value and value.shape[1] == bs:
+                value = value.permute(1, 0, 2).contiguous()
+                bs, num_value, _ = value.shape
         assert (spatial_shapes[:, 0] * spatial_shapes[:, 1]).sum() == num_value
 
         value = self.value_proj(value)

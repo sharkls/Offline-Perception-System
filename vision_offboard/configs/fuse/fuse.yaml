@@ -1,1 +1,3 @@
+USE_GEOMETRY: false
+USE_POSITION: false
 USE_CONFIDENCE: true

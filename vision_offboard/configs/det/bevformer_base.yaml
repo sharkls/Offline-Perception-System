@@ -14,3 +14,8 @@ POST:
   SCORE_THRESH: 0.05
   MAX_BOXES: 300
   CONVERT_TO_GLOBAL: true
+  BOX_FRAME: lidar
+  BEV_NMS:
+    ENABLED: false
+    IOU_THRESH: 0.10
+    CLASS_AWARE: true

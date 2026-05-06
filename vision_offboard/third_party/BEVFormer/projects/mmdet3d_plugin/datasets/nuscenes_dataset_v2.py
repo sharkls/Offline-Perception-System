@@ -6,22 +6,55 @@ from mmdet.datasets import DATASETS
 import torch
 import numpy as np
 from nuscenes.eval.common.utils import quaternion_yaw, Quaternion
-from .nuscnes_eval import NuScenesEval_custom
 from mmcv.parallel import DataContainer as DC
 from collections import defaultdict, OrderedDict
-from projects.mmdet3d_plugin.dd3d.datasets.nuscenes import NuscenesDataset as DD3DNuscenesDataset
+from mmengine.fileio import load as mmengine_load
 
 
 @DATASETS.register_module()
 class CustomNuScenesDatasetV2(NuScenesDataset):
     def __init__(self, frames=(),mono_cfg=None, overlap_test=False,*args, **kwargs):
         super().__init__(*args, **kwargs)
+        # mmdet3d 1.x stores samples in `data_list` while legacy BEVFormerV2
+        # code expects `data_infos`.
+        self.data_infos = self.data_list
         self.frames = frames
         self.queue_length = len(frames)
         self.overlap_test = overlap_test
         self.mono_cfg = mono_cfg
         if not self.test_mode and mono_cfg is not None:
+            from projects.mmdet3d_plugin.dd3d.datasets.nuscenes import NuscenesDataset as DD3DNuscenesDataset
             self.mono_dataset = DD3DNuscenesDataset(**mono_cfg)
+
+    def pre_pipeline(self, results):
+        """Legacy pre-pipeline hook for BEVFormerV2 transforms."""
+        results.setdefault('img_fields', [])
+        results.setdefault('bbox3d_fields', [])
+        results.setdefault('pts_mask_fields', [])
+        results.setdefault('pts_seg_fields', [])
+        results.setdefault('bbox_fields', [])
+        results.setdefault('mask_fields', [])
+        results.setdefault('seg_fields', [])
+
+    def load_data_list(self):
+        """Compat loader for legacy nuScenes temporal infos.
+
+        BEVFormerV2 uses converter outputs with payload `{'infos': [...], 'metadata': ...}`.
+        mmdet3d 1.x expects `{'data_list': [...], 'metainfo': ...}` by default, which
+        breaks dataset initialization before inference starts. We keep the original
+        info dicts because downstream `prepare_input_dict()` depends on these keys.
+        """
+        ann = mmengine_load(self.ann_file)
+        if isinstance(ann, dict):
+            if "infos" in ann and isinstance(ann["infos"], list):
+                return ann["infos"]
+            if "data_list" in ann and isinstance(ann["data_list"], list):
+                return ann["data_list"]
+        if isinstance(ann, list):
+            return ann
+        raise TypeError(
+            f"Unsupported ann format for CustomNuScenesDatasetV2: {type(ann)} from {self.ann_file}"
+        )
 
     def prepare_test_data(self, index):
         """Prepare data for testing.
@@ -37,6 +70,10 @@ class CustomNuScenesDatasetV2(NuScenesDataset):
         cur_scene_token = input_dict['scene_token']
         self.pre_pipeline(input_dict)
         example = self.pipeline(input_dict)
+        if isinstance(example, list):
+            if len(example) == 0:
+                return None
+            example = example[0]
         data_queue[0] = example
         
         for frame_idx in self.frames:
@@ -48,9 +85,16 @@ class CustomNuScenesDatasetV2(NuScenesDataset):
             if input_dict['scene_token'] == cur_scene_token:
                 self.pre_pipeline(input_dict)
                 example = self.pipeline(input_dict)
+                if isinstance(example, list):
+                    if len(example) == 0:
+                        continue
+                    example = example[0]
                 data_queue[frame_idx] = example
 
         data_queue = OrderedDict(sorted(data_queue.items()))
+        if isinstance(data_queue[0], dict) and 'img' in data_queue[0] and not isinstance(data_queue[0]['img'], list):
+            return self.union2one(data_queue)
+
         ret = defaultdict(list)
         for i in range(len(data_queue[0]['img'])):
             single_aug_data_queue = {}
@@ -163,6 +207,7 @@ class CustomNuScenesDatasetV2(NuScenesDataset):
             lidar2img_rts = []
             lidar2cam_rts = []
             cam_intrinsics = []
+            images = {}
             for cam_type, cam_info in info['cams'].items():
                 image_paths.append(cam_info['data_path'])
                 # obtain lidar to image transformation matrix
@@ -180,6 +225,11 @@ class CustomNuScenesDatasetV2(NuScenesDataset):
 
                 cam_intrinsics.append(viewpad)
                 lidar2cam_rts.append(lidar2cam_rt.T)
+                images[cam_type] = dict(
+                    img_path=cam_info['data_path'],
+                    cam2img=viewpad,
+                    lidar2cam=lidar2cam_rt.T,
+                )
 
             input_dict.update(
                 dict(
@@ -187,6 +237,7 @@ class CustomNuScenesDatasetV2(NuScenesDataset):
                     lidar2img=lidar2img_rts,
                     cam2img=cam_intrinsics,
                     lidar2cam=lidar2cam_rts,
+                    images=images,
                 ))
 
         return input_dict
@@ -272,6 +323,7 @@ class CustomNuScenesDatasetV2(NuScenesDataset):
             'v1.0-mini': 'mini_val',
             'v1.0-trainval': 'val',
         }
+        from .nuscnes_eval import NuScenesEval_custom
         self.nusc_eval = NuScenesEval_custom(
             self.nusc,
             config=self.eval_detection_configs,

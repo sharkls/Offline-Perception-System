@@ -26,25 +26,26 @@ Current status focuses on Priority-1:
 ## Quick smoke test
 ```bash
 cd /share/Code/DetZero/vision_offboard
-python tools/preprocess.py --split train --mock
-python tools/infer_det.py --split train --backend mock
-python tools/run_track.py --split train
-python tools/prepare_object_data.py --split train
-python tools/train_refine.py --cfg configs/refine/grm.yaml --split train
-python tools/train_refine.py --cfg configs/refine/prm.yaml --split train
-python tools/infer_refine.py --cfg configs/refine/grm.yaml --split train
-python tools/infer_refine.py --cfg configs/refine/prm.yaml --split train
-python tools/gen_iou_label.py --split train
-python tools/train_refine.py --cfg configs/refine/crm.yaml --split train
-python tools/preprocess.py --split val --mock
-python tools/infer_det.py --split val --backend mock
-python tools/run_track.py --split val
-python tools/prepare_object_data.py --split val
-python tools/infer_refine.py --cfg configs/refine/grm.yaml --split val
-python tools/infer_refine.py --cfg configs/refine/prm.yaml --split val
-python tools/infer_refine.py --cfg configs/refine/crm.yaml --split val
-python tools/fuse_output.py --split val
-python tools/eval.py --pred data/final/final_frame_val.pkl
+RUN_ROOT=/share/Code/DetZero/vision_offboard/data/mock_runs/manual_smoke
+python tools/preprocess.py --split train --mock --out-root $RUN_ROOT
+python tools/infer_det.py --split train --backend mock --out-root $RUN_ROOT
+python tools/run_track.py --split train --out-root $RUN_ROOT
+python tools/prepare_object_data.py --split train --out-root $RUN_ROOT
+python tools/train_refine.py --cfg configs/refine/grm.yaml --split train --out-root $RUN_ROOT
+python tools/train_refine.py --cfg configs/refine/prm.yaml --split train --out-root $RUN_ROOT
+python tools/infer_refine.py --cfg configs/refine/grm.yaml --split train --out-root $RUN_ROOT
+python tools/infer_refine.py --cfg configs/refine/prm.yaml --split train --out-root $RUN_ROOT
+python tools/gen_iou_label.py --split train --out-root $RUN_ROOT
+python tools/train_refine.py --cfg configs/refine/crm.yaml --split train --out-root $RUN_ROOT
+python tools/preprocess.py --split val --mock --out-root $RUN_ROOT
+python tools/infer_det.py --split val --backend mock --out-root $RUN_ROOT
+python tools/run_track.py --split val --out-root $RUN_ROOT
+python tools/prepare_object_data.py --split val --out-root $RUN_ROOT
+python tools/infer_refine.py --cfg configs/refine/grm.yaml --split val --out-root $RUN_ROOT
+python tools/infer_refine.py --cfg configs/refine/prm.yaml --split val --out-root $RUN_ROOT
+python tools/infer_refine.py --cfg configs/refine/crm.yaml --split val --out-root $RUN_ROOT
+python tools/fuse_output.py --split val --out-root $RUN_ROOT
+python tools/eval.py --pred data/final/final_frame_val.pkl --out-root $RUN_ROOT
 ```
 
 ## BEVFormer integration notes
@@ -61,5 +62,9 @@ python tools/eval.py --pred data/final/final_frame_val.pkl
 
 ## Next priorities
 1. Add integration test with real images + checkpoint for online BEVFormer adapter.
-2. Replace refine MVP mean-delta baselines with learnable model heads.
-3. Extend evaluation from proxy metrics to official nuScenes export/eval.
+2. Extend official nuScenes export/eval usage with real dataset integration.
+3. Keep improving learned refine heads and feature quality.
+
+## Regression helpers
+- `python tools/regression.py --mode fast_smoke`
+- `python tools/regression.py --mode real_val_sanity --backend bevformer --input-infos /path/to/val_infos.pkl --gt /path/to/nuscenes_infos_temporal_val.pkl`

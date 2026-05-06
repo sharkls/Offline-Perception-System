@@ -1,8 +1,8 @@
 TRACKER: baseline_hungarian
 CLASS_NAMES: [car, truck, bus, trailer, construction_vehicle, pedestrian, motorcycle, bicycle, traffic_cone, barrier]
 INPUT:
-  SCORE_THRESH: 0.30
-  MAX_BOXES: 35
+  SCORE_THRESH: 0.35
+  MAX_BOXES: 30
 ASSOCIATION:
   W_IOU: 0.6
   W_MOTION: 0.3
